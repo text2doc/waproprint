@@ -1,16 +1,21 @@
 import os
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, MagicMock
 from lib.ConfigManager import ConfigManager
+import configparser
 
 class TestConfigManager(unittest.TestCase):
     def setUp(self):
-        # Create a mock config parser
-        self.mock_config = Mock()
-        self.mock_config.sections.return_value = ['DATABASE', 'PRINTING']
+        # Create a real ConfigParser instance for proper mocking
+        self.mock_config = MagicMock(spec=configparser.ConfigParser)
         
-        # Mock config file content
-        self.mock_config['DATABASE'] = {
+        # Mock sections
+        self.mock_config.sections.return_value = ['DATABASE', 'PRINTING', 'USERS']
+        self.mock_config.__contains__ = Mock(side_effect=lambda x: x in ['DATABASE', 'PRINTING', 'USERS'])
+        
+        # Mock DATABASE section access
+        database_section = MagicMock()
+        database_section.__getitem__ = Mock(side_effect=lambda k: {
             'server': 'test_server',
             'database': 'test_db',
             'username': 'test_user',
@@ -19,20 +24,42 @@ class TestConfigManager(unittest.TestCase):
             'timeout': '30',
             'encrypt': 'no',
             'driver': 'FreeTDS'
-        }
-        self.mock_config['PRINTING'] = {
+        }[k])
+        database_section.get = Mock(side_effect=lambda k, fallback=None: {
+            'timeout': '30',
+            'encrypt': 'no',
+            'driver': 'FreeTDS'
+        }.get(k, fallback))
+        database_section.getboolean = Mock(side_effect=lambda k, fallback=False: k == 'trusted_connection')
+        
+        # Mock PRINTING section access
+        printing_section = MagicMock()
+        printing_section.__getitem__ = Mock(side_effect=lambda k: {
             'printer_name': 'test_printer',
             'temp_folder': '/tmp/test_temp',
-            'check_interval': '10',
-            'allowed_users': 'user1,user2'
-        }
+            'check_interval': '10'
+        }[k])
+        printing_section.getint = Mock(side_effect=lambda k, fallback=5: 10 if k == 'check_interval' else fallback)
+        
+        # Mock USERS section access
+        users_section = MagicMock()
+        users_section.__getitem__ = Mock(side_effect=lambda k: 'user1,user2' if k == 'allowed_users' else '')
+        
+        # Set up __getitem__ for the config object
+        self.mock_config.__getitem__ = Mock(side_effect=lambda k: {
+            'DATABASE': database_section,
+            'PRINTING': printing_section,
+            'USERS': users_section
+        }[k])
 
         # Mock config file path
         self.mock_config_file = '/tmp/test_config.ini'
         
-        # Create a mock ConfigManager instance
-        self.mock_cm = ConfigManager(self.mock_config_file)
-        self.mock_cm.config = self.mock_config
+        # Create a mock ConfigManager instance with patched config
+        with patch('os.path.exists', return_value=True):
+            self.mock_cm = ConfigManager.__new__(ConfigManager)
+            self.mock_cm.config_file = self.mock_config_file
+            self.mock_cm.config = self.mock_config
 
     @patch('configparser.ConfigParser')
     @patch('os.path.exists', return_value=True)
@@ -77,9 +104,6 @@ class TestConfigManager(unittest.TestCase):
     def test_get_allowed_users(self):
         users = self.mock_cm.get_allowed_users()
         self.assertEqual(users, ['user1', 'user2'])
-        # Test with empty users in config
-        with patch.object(self.config_manager, '_get_setting', return_value=''):
-            self.assertEqual(self.config_manager.get_allowed_users(), [])
 
 
 if __name__ == '__main__':

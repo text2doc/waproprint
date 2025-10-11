@@ -7,6 +7,7 @@ import sys
 import logging
 import configparser
 import pyodbc
+import pytest
 from pathlib import Path
 
 # Set up logging
@@ -24,6 +25,7 @@ def get_config_path():
     """Find config.ini in common locations"""
     possible_paths = [
         Path('config.ini'),
+        Path('config1.ini'),
         Path('config/config.ini'),
         Path('/etc/waproprint/config.ini'),
         Path.home() / '.config/waproprint/config.ini',
@@ -35,7 +37,16 @@ def get_config_path():
     return None
 
 
-def test_connection(config_path):
+@pytest.fixture
+def config_path():
+    """Pytest fixture providing config path"""
+    path = get_config_path()
+    if not path:
+        pytest.skip("Config file not found")
+    return path
+
+
+def check_connection(config_path):
     """Test database connection using settings from config.ini"""
     if not os.path.exists(config_path):
         logger.error(f"Config file not found: {config_path}")
@@ -119,6 +130,12 @@ def test_connection(config_path):
         return False
 
 
+def test_connection(config_path):
+    """Pytest test function"""
+    result = check_connection(config_path)
+    assert result, "Database connection failed"
+
+
 def main():
     print("=== Database Connection Tester ===\n")
 
@@ -129,6 +146,7 @@ def main():
         print("Please make sure the config file exists or specify the path as an argument.")
         print("\nSearched locations:")
         print("- ./config.ini")
+        print("- ./config1.ini")
         print("- ./config/config.ini")
         print("- /etc/waproprint/config.ini")
         print("- ~/.config/waproprint/config.ini")
@@ -137,7 +155,7 @@ def main():
     print(f"Using config file: {config_path}\n")
 
     # Test connection
-    success = test_connection(config_path)
+    success = check_connection(config_path)
 
     if success:
         print("\nConnection test completed successfully!")

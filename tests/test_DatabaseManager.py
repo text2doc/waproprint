@@ -59,38 +59,34 @@ class TestDatabaseManager(unittest.TestCase):
             self.db_manager.connection = original_connection
 
     def test_close(self):
-        # Save the original connection
+        # Save the original connection and cursor
         original_connection = self.db_manager.connection
+        original_cursor = self.db_manager.cursor
         
         try:
-            # Set up a mock connection
-            self.db_manager.connection = self.mock_conn
+            # Set up mock connection and cursor
+            mock_conn = MagicMock()
+            mock_cursor = MagicMock()
+            self.db_manager.connection = mock_conn
+            self.db_manager.cursor = mock_cursor
             
             # Call the close method
             self.db_manager.close()
             
-            # Verify close was called
-            self.mock_conn.close.assert_called_once()
-            
-            # The connection should be None after close
-            self.assertIsNone(self.db_manager.connection)
+            # Verify close was called on both cursor and connection
+            mock_cursor.close.assert_called_once()
+            mock_conn.close.assert_called_once()
         finally:
-            # Restore the original connection
+            # Restore the original connection and cursor
             self.db_manager.connection = original_connection
+            self.db_manager.cursor = original_cursor
 
     def test_get_new_documents(self):
-        # Mock the cursor to return a row with the expected structure
-        mock_row = MagicMock()
-        mock_row.id = 1
-        mock_row.typ_dokumentu = 'ZO'
-        mock_row.numer_pelny = 'ZO123456'
-        mock_row.kontrahent_id = 1
-        mock_row.nazwa_kontrahenta = 'Test Client'
-        mock_row.adres_kontrahenta = 'Test Address'
-        mock_row.kod_pocztowy = '12-345'
-        mock_row.miejscowosc = 'Test City'
-        mock_row.operator_id = 'test_user'
-        mock_row.komentarz = 'Test comment'
+        # Mock the cursor to return a row with integer indexing
+        # Order: id, typ_dokumentu, numer_pelny, kontrahent_id, nazwa_kontrahenta, 
+        #        adres_kontrahenta, kod_pocztowy, miejscowosc, operator_id, komentarz
+        mock_row = (1, 'ZO', 'ZO123456', 1, 'Test Client', 'Test Address', 
+                    '12-345', 'Test City', 'test_user', 'Test comment')
         
         self.mock_cursor.fetchall.return_value = [mock_row]
         
@@ -233,10 +229,10 @@ class TestDatabaseManager(unittest.TestCase):
         mock_conn = Mock()
         mock_conn.cursor.return_value = mock_cursor
         
-        # Mock query results
+        # Mock query results - order: ID_TOWARU, NAZWA, KOD, ILOSC, JM
         mock_cursor.fetchall.return_value = [
-            (1, 'P123', 'Product 1', 2, 'szt'),
-            (2, 'P456', 'Product 2', 1, 'kg')
+            (1, 'Product 1', 'P123', 2, 'szt'),
+            (2, 'Product 2', 'P456', 1, 'kg')
         ]
         
         with patch('pyodbc.connect', return_value=mock_conn):

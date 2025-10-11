@@ -16,6 +16,8 @@ class MockDatabaseManager:
     def __init__(self, connection_string):
         self.connection_string = connection_string
         self.get_new_documents = MagicMock()
+        self.test_connection = MagicMock(return_value=True)
+        self.update_print_history = MagicMock()
 
 class MockDocumentProcessor:
     def __init__(self, db_manager, printer_name, temp_folder):
@@ -25,7 +27,7 @@ class MockDocumentProcessor:
         self.process_document = MagicMock(return_value=True)
 
 class TestMonitorService(unittest.TestCase):
-    @patch('lib.ConfigManager.ConfigManager')
+    @patch('lib.MonitorService.ConfigManager')
     def setUp(self, mock_config_manager_cls):
         # Create a mock config manager
         self.mock_config_manager = MagicMock(spec=ConfigManager)
@@ -37,10 +39,14 @@ class TestMonitorService(unittest.TestCase):
         
         # Make the ConfigManager constructor return our mock
         mock_config_manager_cls.return_value = self.mock_config_manager
-        # Create the monitor service with our mock config
-        self.monitor_service = MonitorService(self.mock_config_manager)
+        
+        # Create the monitor service - it creates its own ConfigManager internally
+        # We need to patch the initialization to avoid calling real database
+        with patch('lib.MonitorService.DatabaseManager', MockDatabaseManager), \
+             patch('lib.MonitorService.DocumentProcessor', MockDocumentProcessor):
+            self.monitor_service = MonitorService()
 
-        # Replace the real db_manager and document_processor with mocks
+        # Replace the real db_manager and document_processor with mocks for testing
         self.monitor_service.db_manager = MockDatabaseManager('test_connection_string')
         self.monitor_service.document_processor = MockDocumentProcessor(
             self.monitor_service.db_manager, 'test_printer', '/tmp/test_monitor')
@@ -62,6 +68,13 @@ class TestMonitorService(unittest.TestCase):
     @patch('lib.MonitorService.DatabaseManager', MockDatabaseManager)
     @patch('lib.MonitorService.DocumentProcessor', MockDocumentProcessor)
     def test_initialize(self):
+        # Reset call counts since __init__ already called initialize()
+        self.mock_config_manager.get_connection_string.reset_mock()
+        self.mock_config_manager.get_thermal_printer_name.reset_mock()
+        self.mock_config_manager.get_temp_folder.reset_mock()
+        self.mock_config_manager.get_check_interval.reset_mock()
+        self.mock_config_manager.get_allowed_users.reset_mock()
+        
         # Test initialization
         self.monitor_service.initialize()
         

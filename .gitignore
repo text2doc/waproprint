@@ -1,6 +1,7 @@
 .pass
 venv
 .idea
+network_scan_*.txt
 *.log
 config3.ini
 config2.ini
