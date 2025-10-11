@@ -74,6 +74,10 @@ class MonitorService:
         while self.running:
             self.check_for_new_documents()
             time.sleep(self.check_interval)
+            
+    def run(self):
+        """Run the monitoring service (alias for start for backward compatibility)"""
+        return self.start()
 
     def stop(self):
         """Zatrzymuje usługę monitorowania"""

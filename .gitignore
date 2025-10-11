@@ -2,7 +2,9 @@
 venv
 .idea
 *.log
+config3.ini
 config2.ini
+config1.ini
 config.ini
 poetry.lock
 # Byte-compiled / optimized / DLL files
