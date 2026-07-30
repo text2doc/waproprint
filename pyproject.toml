@@ -1,10 +1,15 @@
 [tool.poetry]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+]
 name = "waproprint"
 version = "0.1.1"
-description = "A tool for generating and printing documents from database queries"
+description = "WaproPrint - Document generation and printing system for Wapro Mag databases, supporting thermal printers, PDF generation from SQL, and cross-platform (Windows/Linux) monitoring."
 authors = ["Tom"]
 readme = "README.md"
-license = "MIT"
+license = "Apache-2.0"
 packages = [
     { include = "waproprint" },
     { include = "zpl", from = "." },

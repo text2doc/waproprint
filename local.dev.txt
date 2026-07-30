@@ -1,0 +1,8 @@
+# local.dev.txt — locally developed dependencies of this project (generated 2026-07-04)
+# by ~/github/local.dev.sh — DO NOT EDIT; see ~/github/local.dev.md
+# project: waproprint 0.1.1 (python) at /home/tom/github/text2doc/waproprint
+# deps declared: 30 | with local source: 0
+
+## LOCAL DEPS: none — all dependencies are external
+
+## EXTERNAL DEPS (no local source, 30): Pillow, SQLAlchemy, autopep8, beautifulsoup4, colorlog, cssutils, html2image, html2text, img2pdf, jinja2, lxml, pdfkit, playwright, pylint, pymssql, pyodbc, pypdf2, pytest, python-dateutil, python-dotenv, pytz, pywin32, pywin32-ctypes, reportlab, requests, tabulate, tinycss, wand, zebrafy, zplgrf
