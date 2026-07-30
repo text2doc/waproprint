@@ -62,6 +62,38 @@ class TestDocumentProcessor(unittest.TestCase):
         mock_generate_pdf.assert_called_once()
         mock_print_pdf.assert_called_once()
 
+    def test_process_document_rejects_duplicate_claim(self):
+        self.mock_db_manager.claim_document.return_value = False
+
+        result = self.processor.process_document({'id': 7, 'number': 'ZO7'})
+
+        self.assertFalse(result)
+        self.mock_db_manager.get_document_items.assert_not_called()
+
+    def test_process_document_marks_empty_document_failed(self):
+        self.mock_db_manager.claim_document.return_value = True
+        self.mock_db_manager.get_document_items.return_value = []
+
+        result = self.processor.process_document({'id': 8, 'number': 'ZO8'})
+
+        self.assertFalse(result)
+        self.mock_db_manager.mark_print_failed.assert_called_once_with(
+            8, 'Document contains no items'
+        )
+
+    @patch.object(DocumentProcessor, 'generate_pdf', return_value=True)
+    @patch.object(DocumentProcessor, 'print_pdf', return_value=True)
+    def test_spooled_document_is_not_retried_when_history_update_fails(
+            self, _mock_print_pdf, _mock_generate_pdf):
+        self.mock_db_manager.claim_document.return_value = True
+        self.mock_db_manager.get_document_items.return_value = [{'product_symbol': 'P1'}]
+        self.mock_db_manager.update_print_history.return_value = False
+
+        result = self.processor.process_document({'id': 9, 'number': 'ZO9'})
+
+        self.assertFalse(result)
+        self.mock_db_manager.mark_print_failed.assert_not_called()
+
     @patch('os.path.exists', return_value=True)
     @patch('reportlab.lib.styles.getSampleStyleSheet')
     @patch('lib.DocumentProcessor.SimpleDocTemplate')

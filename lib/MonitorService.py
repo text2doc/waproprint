@@ -1,7 +1,4 @@
 import time
-import win32print
-import win32api
-import pythoncom
 
 from lib.DocumentProcessor import DocumentProcessor
 from lib.ConfigManager import ConfigManager

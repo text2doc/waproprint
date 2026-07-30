@@ -5,7 +5,7 @@ with open('README.md', 'r', encoding='utf-8') as f:
 
 setup(
     name="waproprint",
-    version="1.0.0",
+    version="0.1.1",
     author="Tom Sapletta",
     author_email="info@softreck.dev",
     description="A tool for generating and printing documents from database queries",
@@ -16,8 +16,9 @@ setup(
     classifiers=[
         "Programming Language :: Python :: 3",
         "Operating System :: OS Independent",
+        "License :: OSI Approved :: Apache Software License",
     ],
-    python_requires='>=3.7',
+    python_requires='>=3.8',
     install_requires=[
         line.strip() for line in open('requirements.txt').readlines()
         if line.strip() and not line.startswith('#')

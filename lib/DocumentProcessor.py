@@ -1,9 +1,16 @@
 import os
 import time
 import datetime
-import win32print
-import win32api
-import pythoncom
+import shutil
+import subprocess
+import sys
+
+if sys.platform == 'win32':
+    import win32api
+    import pythoncom
+else:
+    win32api = None
+    pythoncom = None
 
 import pyodbc
 from reportlab.lib.pagesizes import A4
@@ -28,6 +35,11 @@ class DocumentProcessor:
 
     def process_document(self, document):
         """Przetwarza dokument - generuje PDF i drukuje"""
+        document_id = document['id']
+        if hasattr(self.db_manager, 'claim_document'):
+            if not self.db_manager.claim_document(document_id, document.get('operator_id', 'SYSTEM')):
+                logger.info("Dokument %s jest już zarezerwowany lub wydrukowany", document_id)
+                return False
         try:
             logger.info(
                 f"Przetwarzanie dokumentu {document['number']} (ID: {document['id']})")
@@ -38,26 +50,43 @@ class DocumentProcessor:
             if not items:
                 logger.warning(
                     f"Dokument {document['number']} (ID: {document['id']}) nie zawiera żadnych pozycji")
+                if hasattr(self.db_manager, 'mark_print_failed'):
+                    self.db_manager.mark_print_failed(document_id, 'Document contains no items')
                 return False
 
             # Generowanie pliku PDF
             pdf_path = os.path.join(
                 self.temp_folder, f"ZO_{document['id']}_{int(time.time())}.pdf")
 
-            if self.generate_pdf(document, items, pdf_path):
-                # Drukowanie dokumentu
-                if self.print_pdf(pdf_path):
-                    # Aktualizacja historii wydruku
-                    if self.db_manager.update_print_history(document['id']):
-                        logger.info(
-                            f"Dokument {document['number']} (ID: {document['id']}) został pomyślnie przetworzony i wydrukowany")
-                        return True
+            if not self.generate_pdf(document, items, pdf_path):
+                if hasattr(self.db_manager, 'mark_print_failed'):
+                    self.db_manager.mark_print_failed(document_id, 'PDF generation failed')
+                return False
 
-            return False
+            if not self.print_pdf(pdf_path):
+                if hasattr(self.db_manager, 'mark_print_failed'):
+                    self.db_manager.mark_print_failed(document_id, 'Printing failed before queue acceptance')
+                return False
+
+            # Once the spooler accepted the job, do not mark it FAILED if the
+            # database finalization fails. Leaving PENDING prevents an
+            # automatic retry from producing a duplicate physical print.
+            if not self.db_manager.update_print_history(document_id):
+                logger.critical(
+                    "Wydruk dokumentu %s został przyjęty przez kolejkę, ale nie udało się zapisać statusu; pozostawiam PENDING",
+                    document_id,
+                )
+                return False
+
+            logger.info(
+                f"Dokument {document['number']} (ID: {document['id']}) został pomyślnie przetworzony i wydrukowany")
+            return True
 
         except Exception as e:
             logger.error(
                 f"Błąd podczas przetwarzania dokumentu {document['number']} (ID: {document['id']}): {e}")
+            if hasattr(self.db_manager, 'mark_print_failed'):
+                self.db_manager.mark_print_failed(document_id, str(e))
             return False
 
     def generate_pdf(self, document, items, output_path):
@@ -196,28 +225,36 @@ class DocumentProcessor:
             logger.info(
                 f"Drukowanie dokumentu {pdf_path} na drukarce {self.printer_name}")
 
-            # Inicjalizacja COM
-            pythoncom.CoInitialize()
-
             # Sprawdzenie czy plik istnieje
             if not os.path.exists(pdf_path):
                 logger.error(f"Plik PDF nie istnieje: {pdf_path}")
                 return False
 
-            # Drukowanie za pomocą domyślnej aplikacji dla plików PDF
-            win32api.ShellExecute(
-                0,
-                "print",
-                pdf_path,
-                f'/d:"{self.printer_name}"',
-                ".",
-                0
-            )
+            if sys.platform == 'win32':
+                pythoncom.CoInitialize()
+                try:
+                    result = win32api.ShellExecute(
+                        0, "print", pdf_path, f'/d:"{self.printer_name}"', ".", 0
+                    )
+                    if result <= 32:
+                        raise RuntimeError(f"ShellExecute failed with code {result}")
+                finally:
+                    pythoncom.CoUninitialize()
+            else:
+                lp = shutil.which('lp')
+                if not lp:
+                    logger.error("Nie znaleziono polecenia lp (pakiet CUPS)")
+                    return False
+                command = [lp]
+                if self.printer_name:
+                    command.extend(['-d', self.printer_name])
+                command.append(pdf_path)
+                result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                if result.returncode != 0:
+                    logger.error("CUPS odrzucił zadanie: %s", result.stderr.strip())
+                    return False
 
-            # Dajemy czas na rozpoczęcie drukowania
-            time.sleep(2)
-
-            logger.info(f"Dokument został wysłany do drukarki")
+            logger.info("Dokument został przyjęty do kolejki drukarki")
             return True
 
         except Exception as e:

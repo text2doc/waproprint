@@ -137,5 +137,21 @@ def estimate_label_size(html_content, dpi=203):
 
 
 def save_zpl_to_file(zpl_data, output_file=None):
-    """
-    Zapisuje kod ZPL do pl
+    """Zapisuje kod ZPL do pliku i zwraca jego ścieżkę."""
+    if output_file is None:
+        fd, output_file = tempfile.mkstemp(prefix='waproprint_', suffix='.zpl')
+        os.close(fd)
+
+    output_file = os.path.abspath(output_file)
+    output_dir = os.path.dirname(output_file)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+
+    if isinstance(zpl_data, bytes):
+        with open(output_file, 'wb') as stream:
+            stream.write(zpl_data)
+    else:
+        with open(output_file, 'w', encoding='utf-8', newline='\n') as stream:
+            stream.write(str(zpl_data))
+
+    return output_file

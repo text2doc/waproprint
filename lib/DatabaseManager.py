@@ -26,7 +26,6 @@ class DatabaseManager:
 
     def __init__(self, connection_string):
         logger.info("Inicjalizacja DatabaseManager")
-        logger.info(f"Oryginalny string połączenia: {connection_string}")
         # Dodajemy parametry timeout i encryption do stringu połączenia
         if 'timeout=' not in connection_string:
             connection_string += ';timeout=30'
@@ -35,14 +34,45 @@ class DatabaseManager:
             connection_string += ';encrypt=no'
             logger.info("Dodano parametr encrypt=no")
         self.connection_string = connection_string
-        logger.info(f"Finalny string połączenia: {self.connection_string}")
         self.processed_documents = set()
-        self.table_names = {}
-        # self.verify_database_tables()
+        self.table_names = {
+            'dokumenty': 'DOKUMENT_MAGAZYNOWY',
+            'kontrahenci': 'KONTRAHENT',
+            'operatorzy': 'AUK_PACZKA_OPERATORZY',
+        }
         self.database_schema = {}  # Initialize database_schema
         # self.read_database_schema()  # Read database schema on initialization
         self.connection = None
         self.cursor = None
+
+    @staticmethod
+    def _ensure_print_history(cursor):
+        cursor.execute("""
+            IF OBJECT_ID('dbo.WaproPrintHistory', 'U') IS NULL
+            BEGIN
+                CREATE TABLE dbo.WaproPrintHistory (
+                    ID INT IDENTITY(1,1) PRIMARY KEY,
+                    DOK_ID INT NOT NULL,
+                    PRINT_DATE DATETIME DEFAULT GETDATE(),
+                    OPERATOR_ID VARCHAR(50),
+                    PRINT_STATUS VARCHAR(20) NOT NULL,
+                    ERROR_MESSAGE NVARCHAR(1000) NULL,
+                    CONSTRAINT UQ_WaproPrintHistory_DOK_ID UNIQUE (DOK_ID)
+                );
+            END;
+            IF COL_LENGTH('dbo.WaproPrintHistory', 'ERROR_MESSAGE') IS NULL
+                ALTER TABLE dbo.WaproPrintHistory ADD ERROR_MESSAGE NVARCHAR(1000) NULL;
+            IF NOT EXISTS (
+                SELECT 1 FROM sys.indexes
+                 WHERE object_id = OBJECT_ID('dbo.WaproPrintHistory')
+                   AND name IN ('UQ_WaproPrintHistory_DOK_ID', 'UX_WaproPrintHistory_DOK_ID')
+            )
+            BEGIN
+                IF EXISTS (SELECT DOK_ID FROM dbo.WaproPrintHistory GROUP BY DOK_ID HAVING COUNT(*) > 1)
+                    THROW 51000, 'WaproPrintHistory contains duplicate DOK_ID values', 1;
+                CREATE UNIQUE INDEX UX_WaproPrintHistory_DOK_ID ON dbo.WaproPrintHistory(DOK_ID);
+            END;
+        """)
 
     def read_database_schema(self):
         """Reads and stores the database schema using DatabaseSchemaReader."""
@@ -173,8 +203,7 @@ class DatabaseManager:
         """Testuje połączenie z bazą danych"""
         try:
             logger.info("Rozpoczynam test połączenia z bazą danych")
-            logger.info(
-                f"Próba połączenia z bazą danych: {self.connection_string}")
+            logger.info("Próba połączenia z bazą danych")
 
             # Sprawdzamy dostępne sterowniki ODBC
             drivers = [x for x in pyodbc.drivers()]
@@ -190,11 +219,12 @@ class DatabaseManager:
             row = cursor.fetchone()
             logger.info(
                 f"Pomyślnie połączono z bazą danych. Wersja SQL Server: {row[0]}")
+            self._ensure_print_history(cursor)
+            conn.commit()
             conn.close()
             return True
         except pyodbc.Error as e:
             logger.error(f"Błąd połączenia z bazą danych: {e}")
-            logger.error(f"String połączenia: {self.connection_string}")
             return False
         except Exception as e:
             logger.error(
@@ -204,6 +234,8 @@ class DatabaseManager:
     def get_new_documents(self, allowed_users):
         """Pobiera nowe dokumenty ZO"""
         documents = []
+        conn = None
+        cursor = None
 
         try:
             conn = pyodbc.connect(self.connection_string)
@@ -211,9 +243,11 @@ class DatabaseManager:
 
             # Tworzenie filtra użytkowników
             user_filter = ""
+            query_params = []
             if allowed_users:
-                user_list = ", ".join([f"'{user}'" for user in allowed_users])
-                user_filter = f"AND op.KOD IN ({user_list})"
+                placeholders = ", ".join(["?"] * len(allowed_users))
+                user_filter = f"AND op.KOD IN ({placeholders})"
+                query_params.extend(allowed_users)
 
             # Zapytanie dostosowane do struktury tabel WAPRO
             query = f"""
@@ -237,14 +271,21 @@ class DatabaseManager:
                 WHERE 
                     d.RODZAJ_DOKUMENTU = 'ZO' 
                     AND d.DATA >= CAST(CONVERT(VARCHAR(8), GETDATE(), 112) AS INT)
-                    AND d.ID_DOK_MAGAZYNOWEGO NOT IN (SELECT DOK_ID FROM WaproPrintHistory WHERE DOK_ID IS NOT NULL)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM WaproPrintHistory h
+                        WHERE h.DOK_ID = d.ID_DOK_MAGAZYNOWEGO
+                          AND h.PRINT_STATUS IN ('PENDING', 'PRINTING', 'PRINTED')
+                    )
                     {user_filter}
                 ORDER BY 
                     d.DATA DESC, d.NUMER DESC
             """
 
             # Wykonanie zapytania
-            cursor.execute(query)
+            if query_params:
+                cursor.execute(query, *query_params)
+            else:
+                cursor.execute(query)
 
             # Przetworzenie wyników
             for row in cursor.fetchall():
@@ -270,18 +311,22 @@ class DatabaseManager:
 
                 documents.append(document)
 
-            cursor.close()
-            conn.close()
-
         except Exception as e:
             logger.error(
                 f"Błąd podczas pobierania nowych dokumentów: {e}", exc_info=True)
+        finally:
+            if cursor:
+                cursor.close()
+            if conn:
+                conn.close()
 
         return documents
 
     def get_document_items(self, document_id):
         """Pobiera pozycje dokumentu"""
         items = []
+        conn = None
+        cursor = None
 
         try:
             conn = pyodbc.connect(self.connection_string)
@@ -300,13 +345,13 @@ class DatabaseManager:
                 JOIN 
                     TOWAR t ON p.ID_TOWARU = t.ID_TOWARU
                 WHERE 
-                    p.ID_DOKUMENTU = ?
+                    p.ID_DOK_MAGAZYNOWEGO = ?
                 ORDER BY 
                     p.ID_POZYCJI
             """
 
             # Wykonanie zapytania
-            cursor.execute(query, (document_id,))
+            cursor.execute(query, document_id)
 
             # Przetworzenie wyników
             for row in cursor.fetchall():
@@ -320,43 +365,114 @@ class DatabaseManager:
 
                 items.append(item)
 
-            cursor.close()
-            conn.close()
-
         except Exception as e:
             logger.error(
                 f"Błąd podczas pobierania pozycji dokumentu {document_id}: {e}", exc_info=True)
+        finally:
+            if cursor:
+                cursor.close()
+            if conn:
+                conn.close()
 
         return items
+
+    def claim_document(self, document_id, operator_id='SYSTEM'):
+        """Atomowo rezerwuje dokument, zapobiegając równoległym wydrukom."""
+        conn = None
+        try:
+            conn = pyodbc.connect(self.connection_string)
+            cursor = conn.cursor()
+            self._ensure_print_history(cursor)
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+            cursor.execute("""
+                UPDATE WaproPrintHistory WITH (UPDLOCK, HOLDLOCK)
+                   SET PRINT_STATUS = 'PENDING', PRINT_DATE = GETDATE(),
+                       OPERATOR_ID = ?, ERROR_MESSAGE = NULL
+                 WHERE DOK_ID = ? AND PRINT_STATUS = 'FAILED'
+            """, (operator_id, document_id))
+            claimed = cursor.rowcount > 0
+            if not claimed:
+                cursor.execute("""
+                    INSERT INTO WaproPrintHistory (DOK_ID, PRINT_DATE, OPERATOR_ID, PRINT_STATUS)
+                    SELECT ?, GETDATE(), ?, 'PENDING'
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM WaproPrintHistory WITH (UPDLOCK, HOLDLOCK) WHERE DOK_ID = ?
+                    )
+                """, (document_id, operator_id, document_id))
+                claimed = cursor.rowcount > 0
+            conn.commit()
+            return claimed
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logger.error("Błąd rezerwacji dokumentu %s: %s", document_id, e, exc_info=True)
+            return False
+        finally:
+            if conn:
+                conn.close()
 
     def update_print_history(self, document_id):
         """Aktualizuje historię wydruków"""
         if document_id is None:
             return True  # Pomijamy aktualizację jeśli nie ma ID dokumentu
 
+        conn = None
+        cursor = None
         try:
             conn = pyodbc.connect(self.connection_string)
             cursor = conn.cursor()
 
-            # Dodanie wpisu do tabeli historii z poprawnym konwertowaniem daty
+            # Finalizacja wcześniej zarezerwowanego dokumentu.
             cursor.execute("""
-                INSERT INTO WaproPrintHistory (DOK_ID, PRINT_DATE, OPERATOR_ID, PRINT_STATUS)
-                VALUES (?, CONVERT(DATETIME, GETDATE(), 120), ?, 'PRINTED')
-            """, (document_id, 'SYSTEM'))
+                UPDATE WaproPrintHistory
+                   SET PRINT_DATE = GETDATE(), PRINT_STATUS = 'PRINTED', ERROR_MESSAGE = NULL
+                 WHERE DOK_ID = ? AND PRINT_STATUS IN ('PENDING', 'PRINTING')
+            """, (document_id,))
+
+            if cursor.rowcount == 0:
+                raise RuntimeError(f"Dokument {document_id} nie był zarezerwowany do wydruku")
 
             conn.commit()
-            cursor.close()
-            conn.close()
-
             # Dodanie dokumentu do listy przetworzonych
             self.processed_documents.add(document_id)
 
             return True
 
         except Exception as e:
+            if conn:
+                conn.rollback()
             logger.error(
                 f"Błąd podczas aktualizacji historii wydruku dla dokumentu {document_id}: {e}", exc_info=True)
             return False
+        finally:
+            if cursor:
+                cursor.close()
+            if conn:
+                conn.close()
+
+    def mark_print_failed(self, document_id, error_message='Print failed'):
+        conn = None
+        cursor = None
+        try:
+            conn = pyodbc.connect(self.connection_string)
+            cursor = conn.cursor()
+            cursor.execute("""
+                UPDATE WaproPrintHistory
+                   SET PRINT_STATUS = 'FAILED', PRINT_DATE = GETDATE(), ERROR_MESSAGE = ?
+                 WHERE DOK_ID = ? AND PRINT_STATUS IN ('PENDING', 'PRINTING')
+            """, (str(error_message)[:1000], document_id))
+            conn.commit()
+            return True
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logger.error("Błąd oznaczania nieudanego wydruku %s: %s", document_id, e, exc_info=True)
+            return False
+        finally:
+            if cursor:
+                cursor.close()
+            if conn:
+                conn.close()
 
     def execute_query(self, query, params=None):
         """Wykonuje zapytanie SQL z opcjonalnymi parametrami"""

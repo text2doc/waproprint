@@ -86,24 +86,26 @@ class ConfigManager:
         try:
             server = self.config['DATABASE']['server']
             database = self.config['DATABASE']['database']
-            username = self.config['DATABASE']['username']
-            password = self.config['DATABASE']['password']
             trusted_connection = self.config['DATABASE'].getboolean(
                 'trusted_connection', fallback=False)
             timeout = self.config['DATABASE'].get('timeout', fallback='30')
             encrypt = self.config['DATABASE'].get('encrypt', fallback='no')
             driver = self.config['DATABASE'].get('driver', fallback='FreeTDS')
+            port = self.config['DATABASE'].get('port', fallback='1433')
 
             # Używamy FreeTDS jako domyślnego sterownika
             if trusted_connection:
                 connection_string = f"DRIVER={{{driver}}};SERVER={server};DATABASE={database};Trusted_Connection=yes;"
             else:
+                username = self.config['DATABASE']['username']
+                password = self.config['DATABASE']['password']
                 connection_string = f"DRIVER={{{driver}}};SERVER={server};DATABASE={database};UID={username};PWD={password};"
 
-            # Dodajemy dodatkowe parametry specyficzne dla FreeTDS
-            connection_string += f";TDS_Version=7.4;Port=1433;timeout={timeout};encrypt={encrypt};"
+            if driver.lower() == 'freetds':
+                connection_string += ";TDS_Version=7.4"
+            connection_string += f";Port={port};timeout={timeout};encrypt={encrypt};"
 
-            logger.info(f"Wygenerowany string połączenia: {connection_string}")
+            logger.info("Wygenerowano konfigurację połączenia do %s/%s", server, database)
             return connection_string
 
         except KeyError as e:
@@ -122,7 +124,10 @@ class ConfigManager:
     def get_thermal_printer_name(self):
         """Zwraca nazwę drukarki termicznej"""
         try:
-            return self.config['PRINTING']['thermal_printer_name']
+            return self.config['PRINTING'].get(
+                'thermal_printer_name',
+                fallback=self.config['PRINTING'].get('printer_name', '')
+            )
         except KeyError:
             logger.error("Brak nazwy drukarki termicznej w konfiguracji")
             raise

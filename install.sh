@@ -216,7 +216,7 @@ After=network.target
 User=$SERVICE_USER
 WorkingDirectory=$WORKING_DIR
 Environment="PATH=$WORKING_DIR/venv/bin"
-ExecStart=$WORKING_DIR/venv/bin/python $WORKING_DIR/main.py
+ExecStart=$WORKING_DIR/venv/bin/python $WORKING_DIR/db_monitor.py
 Restart=always
 
 [Install]
@@ -238,7 +238,7 @@ echo -e "\n${GREEN}Installation completed successfully!${NC}"
 echo -e "To activate the virtual environment, run:${NC}"
 echo "source venv/bin/activate"
 echo -e "\nTo run the application:${NC}"
-echo "python main.py"
+echo "python db_monitor.py"
 
 if [ -f .env ]; then
     echo -e "${YELLOW}Don't forget to update your .env and config.ini files with your configuration.${NC}"

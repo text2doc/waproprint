@@ -100,8 +100,9 @@ class TestDatabaseManager(unittest.TestCase):
         query = self.mock_cursor.execute.call_args[0][0]
         self.assertIn('op.KOD IN (', query)
         
-        # Verify the user filter parameters
-        self.assertIn("op.KOD IN ('user1', 'user2')", query)
+        # User values must be passed separately instead of interpolated into SQL.
+        self.assertIn("op.KOD IN (?, ?)", query)
+        self.assertEqual(self.mock_cursor.execute.call_args.args[1:], ('user1', 'user2'))
         
         # Verify the results
         self.assertEqual(len(documents), 1)
@@ -161,7 +162,7 @@ class TestDatabaseManager(unittest.TestCase):
         self.assertEqual(documents[0]['type'], 'ZO')
         self.assertEqual(documents[0]['number'], 'ZO123456')
 
-    def test_get_document_items(self):
+    def test_get_document_items_details(self):
         # Create a mock row that supports both attribute and integer indexing
         mock_row = MagicMock()
         mock_row.ID_TOWARU = 1
@@ -191,7 +192,7 @@ class TestDatabaseManager(unittest.TestCase):
         
         # Verify the parameters
         params = self.mock_cursor.execute.call_args[0][1:]
-        self.assertEqual(params[0], 123)
+        self.assertEqual(params, (123,))
         
         # Verify the results
         self.assertEqual(len(items), 1)
@@ -219,6 +220,35 @@ class TestDatabaseManager(unittest.TestCase):
             documents = self.db_manager.get_new_documents(None)
             self.assertEqual(len(documents), 0)
             self.assertIn('Błąd podczas pobierania nowych dokumentów', cm.output[0])
+
+    def test_claim_document_commits_new_reservation(self):
+        self.mock_cursor.rowcount = 1
+
+        result = self.db_manager.claim_document(123, 'user1')
+
+        self.assertTrue(result)
+        self.mock_conn.commit.assert_called_once()
+        update_call = self.mock_cursor.execute.call_args_list[2]
+        self.assertIn("PRINT_STATUS = 'PENDING'", update_call.args[0])
+        self.assertEqual(update_call.args[1], ('user1', 123))
+
+    def test_update_print_history_requires_reservation(self):
+        self.mock_cursor.rowcount = 0
+
+        result = self.db_manager.update_print_history(123)
+
+        self.assertFalse(result)
+        self.mock_conn.rollback.assert_called_once()
+        self.assertNotIn(123, self.db_manager.processed_documents)
+
+    def test_update_print_history_finalizes_reservation(self):
+        self.mock_cursor.rowcount = 1
+
+        result = self.db_manager.update_print_history(123)
+
+        self.assertTrue(result)
+        self.mock_conn.commit.assert_called_once()
+        self.assertIn(123, self.db_manager.processed_documents)
 
     def tearDown(self):
         # Stop the patcher

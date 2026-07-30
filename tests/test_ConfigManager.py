@@ -93,6 +93,13 @@ class TestConfigManager(unittest.TestCase):
         printer_name = self.mock_cm.get_printer_name()
         self.assertEqual(printer_name, 'test_printer')
 
+    def test_thermal_printer_falls_back_to_default_printer(self):
+        printing = self.mock_config['PRINTING']
+        printing.get = Mock(
+            side_effect=lambda key, fallback='': fallback if key == 'thermal_printer_name' else 'test_printer'
+        )
+        self.assertEqual(self.mock_cm.get_thermal_printer_name(), 'test_printer')
+
     def test_get_temp_folder(self):
         temp_folder = self.mock_cm.get_temp_folder()
         self.assertEqual(temp_folder, '/tmp/test_temp')

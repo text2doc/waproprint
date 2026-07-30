@@ -116,12 +116,11 @@ class TestMonitorService(unittest.TestCase):
 
     @patch.object(MonitorService, 'run_monitoring_loop')
     @patch.object(MonitorService, 'log_startup_info')
-    @patch.object(DatabaseManager, 'test_connection', return_value=True)
-    @patch.object(DatabaseManager, 'update_print_history')
-    def test_run_success(self, mock_update_history, mock_test_connection, mock_log_startup, mock_run_loop):
+    def test_run_success(self, mock_log_startup, mock_run_loop):
         """Test that run() starts the service successfully"""
         # Setup
         self.monitor_service.running = False
+        self.monitor_service.db_manager.test_connection.return_value = True
         
         # Run the method
         result = self.monitor_service.run()
@@ -129,17 +128,17 @@ class TestMonitorService(unittest.TestCase):
         # Verify results
         self.assertTrue(result)
         self.assertTrue(self.monitor_service.running)
-        mock_test_connection.assert_called_once()
+        self.monitor_service.db_manager.test_connection.assert_called_once()
         mock_log_startup.assert_called_once()
-        mock_update_history.assert_called_once_with(None)
+        self.monitor_service.db_manager.update_print_history.assert_called_once_with(None)
         mock_run_loop.assert_called_once()
         
     @patch.object(MonitorService, 'log_startup_info')
-    @patch.object(DatabaseManager, 'test_connection', return_value=False)
-    def test_run_connection_failure(self, mock_test_connection, mock_log_startup):
+    def test_run_connection_failure(self, mock_log_startup):
         """Test that run() handles database connection failure"""
         # Setup
         self.monitor_service.running = False
+        self.monitor_service.db_manager.test_connection.return_value = False
         
         # Run the method
         result = self.monitor_service.run()
@@ -147,7 +146,7 @@ class TestMonitorService(unittest.TestCase):
         # Verify results
         self.assertFalse(result)
         self.assertFalse(self.monitor_service.running)
-        mock_test_connection.assert_called_once()
+        self.monitor_service.db_manager.test_connection.assert_called_once()
         mock_log_startup.assert_not_called()
         
     @patch('time.sleep')

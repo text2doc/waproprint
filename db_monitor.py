@@ -12,19 +12,16 @@ import os
 import subprocess
 from pathlib import Path
 import logging
-import win32serviceutil
-import win32service
-import win32event
-import servicemanager
 import socket
 import time
 import locale
-import win32api
-import win32con
-import win32security
-import ntsecuritycon as con
 import traceback
-from db_monitor_service import DBMonitorService
+from lib.MonitorService import MonitorService
+
+if sys.platform == 'win32':
+    import servicemanager
+    import win32serviceutil
+    from db_monitor_service import DBMonitorService
 
 # Pobierz ścieżkę do katalogu skryptu
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -199,16 +196,22 @@ def repair_service():
 if __name__ == '__main__':
     try:
         if len(sys.argv) == 1:
-            # Standardowe uruchomienie usługi
-            logger.info("Standardowe uruchomienie usługi")
-            servicemanager.Initialize()
-            servicemanager.PrepareToHostSingle(DBMonitorService)
-            servicemanager.StartServiceCtrlDispatcher()
+            if sys.platform == 'win32':
+                logger.info("Standardowe uruchomienie usługi Windows")
+                servicemanager.Initialize()
+                servicemanager.PrepareToHostSingle(DBMonitorService)
+                servicemanager.StartServiceCtrlDispatcher()
+            else:
+                logger.info("Uruchamianie monitora w trybie konsolowym")
+                MonitorService().start()
         elif sys.argv[1] == 'debug':
             # Tryb debugowania bezpośrednio w głównej metodzie main
             logger.info("Uruchamianie w trybie debug")
-            service = DBMonitorService(['db_monitor.py', 'debug'])
-            service.main()
+            if sys.platform == 'win32':
+                service = DBMonitorService(['db_monitor.py', 'debug'])
+                service.main()
+            else:
+                MonitorService().start()
         elif sys.argv[1] == 'status':
             show_logs()
         elif sys.argv[1] == 'test':
@@ -226,6 +229,8 @@ if __name__ == '__main__':
                 f"Naprawa zakończona {'sukcesem' if success else 'niepowodzeniem'}")
         else:
             # Standardowa obsługa komend Windows Service
+            if sys.platform != 'win32':
+                raise SystemExit("Komendy install/start/stop/remove są dostępne tylko na Windows")
             logger.info(f"Obsługa komendy Windows Service: {sys.argv[1]}")
             try:
                 servicemanager.Initialize()

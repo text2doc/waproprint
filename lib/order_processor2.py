@@ -13,6 +13,22 @@ import sys
 import logging
 from decimal import Decimal
 
+# Katalog projektu (rodzic lib/) — importy `lib.*` działają także przy uruchomieniu z lib/
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+
+def _normalize_filename_fallback(filename):
+    """Lokalna kopia normalize_filename (gdy lib.file_utils niedostępne)."""
+    import re
+    if filename is None:
+        return ''
+    normalized = re.sub(r'[^a-zA-Z0-9]', '_', str(filename))
+    normalized = re.sub(r'_+', '_', normalized)
+    return normalized.strip('_')
+
+
 # Importy z oryginalnego projektu
 try:
     from lib.DatabaseManager import DatabaseManager
@@ -21,8 +37,6 @@ try:
     from lib.logger import logger
     from lib.html_generator import generate_order_html
 except ImportError:
-    # Dodajemy bieżący katalog do ścieżki
-    sys.path.append(os.path.dirname(os.path.abspath(__file__)))
     try:
         from lib.DatabaseManager import DatabaseManager
         from lib.ConfigManager import ConfigManager
@@ -41,6 +55,9 @@ except ImportError:
             ]
         )
         logger = logging.getLogger('order_retriever')
+
+        # Zawsze dostępne w fallbacku (wcześniej brakowało → NameError w process_todays_orders)
+        normalize_filename = _normalize_filename_fallback
 
         def get_zo_json_dir():
             config = ConfigManager()
