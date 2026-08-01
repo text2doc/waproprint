@@ -41,15 +41,14 @@ if [ -z "$INTERFACE" ]; then
 fi
 
 # Pobierz adres IP i maskę sieci
-IP_INFO=$(ip -4 addr show $INTERFACE | grep -oP '(?<=inet\s)\d+(\.\d+){3}/\d+' | head -n1)
-IP_ADDRESS=$(echo $IP_INFO | cut -d'/' -f1)
-CIDR=$(echo $IP_INFO | cut -d'/' -f2)
+IP_INFO=$(ip -4 addr show "$INTERFACE" | grep -oP '(?<=inet\s)\d+(\.\d+){3}/\d+' | head -n1)
+IP_ADDRESS=$(echo "$IP_INFO" | cut -d'/' -f1)
 
-# Oblicz zakres sieci
-NETWORK=$(ipcalc -n $IP_INFO 2>/dev/null | grep Network | awk '{print $2}' || echo "$IP_INFO")
+# Pobierz faktyczny zakres sieci z tablicy routingu (bez zależności od ipcalc)
+NETWORK=$(ip -4 route show dev "$INTERFACE" proto kernel scope link | awk 'NR == 1 {print $1}')
 
-# Jeśli ipcalc nie jest dostępny, użyj prostszej metody
-if [ -z "$NETWORK" ] || [ "$NETWORK" == "$IP_INFO" ]; then
+# Awaryjnie nmap poprawnie interpretuje również zapis adres-host/maska.
+if [ -z "$NETWORK" ]; then
     NETWORK=$IP_INFO
 fi
 
@@ -66,32 +65,90 @@ echo "3) Bardzo szybkie (tylko wykrywanie hostów)"
 read -p "Wybór (1-3) [domyślnie 1]: " SCAN_MODE
 SCAN_MODE=${SCAN_MODE:-1}
 
-# Plik tymczasowy
+if [[ ! "$SCAN_MODE" =~ ^[1-3]$ ]]; then
+    echo -e "${RED}Nieprawidłowy tryb skanowania: $SCAN_MODE${NC}"
+    exit 2
+fi
+
+# Pliki tymczasowe
 TMP_FILE="/tmp/network_scan_$$.txt"
+HOSTS_FILE="${TMP_FILE}_hosts"
+TARGETS_FILE="${TMP_FILE}_targets"
+DISCOVERY_FILE="${TMP_FILE}_discovery"
+PROGRESS_PID=""
+
+cleanup() {
+    if [ -n "$PROGRESS_PID" ]; then
+        kill "$PROGRESS_PID" 2>/dev/null || true
+        wait "$PROGRESS_PID" 2>/dev/null || true
+    fi
+    rm -f "$TMP_FILE" "$HOSTS_FILE" "$TARGETS_FILE" "$DISCOVERY_FILE"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 echo ""
 echo -e "${YELLOW}[*] Rozpoczynam skanowanie sieci $NETWORK...${NC}"
 echo -e "${YELLOW}[*] To może potrwać kilka minut...${NC}"
 echo ""
 
-# Wykonaj skanowanie w zależności od trybu
-case $SCAN_MODE in
-    1)
-        # Szybkie skanowanie - najczęstsze porty
-        nmap -sn $NETWORK -oG - | grep "Up" > "${TMP_FILE}_hosts"
-        nmap -T4 -F $NETWORK -oN "$TMP_FILE" > /dev/null 2>&1
-        ;;
-    2)
-        # Szczegółowe skanowanie
-        nmap -sn $NETWORK -oG - | grep "Up" > "${TMP_FILE}_hosts"
-        nmap -T4 -p- -sV $NETWORK -oN "$TMP_FILE" > /dev/null 2>&1
-        ;;
-    3)
-        # Bardzo szybkie - tylko hosty
-        nmap -sn -T5 $NETWORK -oG - | grep "Up" > "${TMP_FILE}_hosts"
-        nmap -sn -T5 $NETWORK -oN "$TMP_FILE" > /dev/null 2>&1
-        ;;
-esac
+# Najpierw wykryj aktywne hosty. Dalsze skanowanie nie obejmuje całego /24.
+DISCOVERY_TIMING="-T4"
+if [ "$SCAN_MODE" = "3" ]; then
+    DISCOVERY_TIMING="-T5"
+fi
+
+nmap -sn "$DISCOVERY_TIMING" "$NETWORK" \
+    -oG "$HOSTS_FILE" -oN "$DISCOVERY_FILE" > /dev/null
+awk '/Status: Up/ {print $2}' "$HOSTS_FILE" > "$TARGETS_FILE"
+DISCOVERED_HOSTS=$(wc -l < "$TARGETS_FILE")
+echo -e "${GREEN}✓ Wykryto aktywnych hostów: $DISCOVERED_HOSTS${NC}"
+
+if [ "$DISCOVERED_HOSTS" -eq 0 ]; then
+    cp "$DISCOVERY_FILE" "$TMP_FILE"
+else
+    case $SCAN_MODE in
+        1)
+            # Porty podstawowe oraz używane przez WaproPrint, Prinet i drukarki.
+            QUICK_PORTS="21-23,25,53,80,110-111,135,139,143,443,445,515,554,631,1025,1110,1433,1883,2121,3000,3128,4000,5000,5432,5900-5901,6000-6002,6379,8000,8025,8080-8085,8090-8099,8100-8140,8180,8199-8200,8205,8300-8303,8443,8765,8787,8888,9000,9080,9090-9103,9443,18000-18002,18080,18090-18091,19443,24678,28081,28091-28094"
+            nmap -Pn -T4 -p "$QUICK_PORTS" -iL "$TARGETS_FILE" \
+                -oN "$TMP_FILE" > /dev/null
+            ;;
+        2)
+            # Wszystkie porty tylko na aktywnych hostach; postęp co 15 sekund.
+            echo -e "${YELLOW}[*] Skanuję 65535 portów na $DISCOVERED_HOSTS aktywnych hostach.${NC}"
+            echo -e "${YELLOW}[*] Postęp będzie aktualizowany co 15 sekund.${NC}"
+
+            SCAN_STARTED_AT=$(date +%s)
+            (
+                while sleep 15; do
+                    ELAPSED=$(( $(date +%s) - SCAN_STARTED_AT ))
+                    printf "${YELLOW}[.] Skan nadal trwa — %02d:%02d:%02d${NC}\n" \
+                        $((ELAPSED / 3600)) $(((ELAPSED % 3600) / 60)) $((ELAPSED % 60))
+                done
+            ) &
+            PROGRESS_PID=$!
+
+            nmap -Pn -T4 -p- -sV -iL "$TARGETS_FILE" \
+                -oN "$TMP_FILE" > /dev/null 2>&1
+            SCAN_STATUS=$?
+
+            kill "$PROGRESS_PID" 2>/dev/null || true
+            wait "$PROGRESS_PID" 2>/dev/null || true
+            PROGRESS_PID=""
+
+            if [ "$SCAN_STATUS" -ne 0 ]; then
+                echo -e "${RED}Szczegółowe skanowanie nie powiodło się (kod $SCAN_STATUS).${NC}"
+                exit "$SCAN_STATUS"
+            fi
+            ;;
+        3)
+            # Raport z samego wykrywania hostów.
+            cp "$DISCOVERY_FILE" "$TMP_FILE"
+            ;;
+    esac
+fi
 
 echo -e "${GREEN}✓ Skanowanie zakończone!${NC}"
 echo ""
@@ -194,9 +251,6 @@ if [[ $SHOW_DETAILS == "t" || $SHOW_DETAILS == "T" ]]; then
     echo -e "${CYAN}════════════════════ SZCZEGÓŁOWE INFORMACJE ════════════════════${NC}"
     cat "$TMP_FILE"
 fi
-
-# Cleanup
-rm -f "${TMP_FILE}" "${TMP_FILE}_hosts"
 
 echo ""
 echo -e "${GREEN}Skanowanie zakończone!${NC}"
