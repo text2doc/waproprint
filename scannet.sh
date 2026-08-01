@@ -20,6 +20,7 @@ if ! command -v nmap &> /dev/null; then
     exit 1
 fi
 
+
 # Banner
 clear
 echo -e "${CYAN}╔════════════════════════════════════════════╗${NC}"
